@@ -57,4 +57,16 @@ router.post(
   tripsController.checkTimeouts
 );
 
+const lostItemController = require('../controllers/lostItemController');
+router.post(
+  '/:tripId/lost-items',
+  requireAuth({ roles: ['user', 'driver'] }),
+  lostItemController.create
+);
+router.get(
+  '/:tripId/lost-items',
+  requireAuth({ roles: ['user', 'driver', 'admin', 'superadmin', 'support', 'operations'] }),
+  lostItemController.getTripReports
+);
+
 module.exports = router;

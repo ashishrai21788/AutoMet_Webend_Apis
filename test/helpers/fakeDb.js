@@ -229,7 +229,8 @@ function createFakeDb() {
     RiderInvoice: fakeModel({ uniques: ['invoiceId', 'tripId', ['tenantId', 'invoiceNumber']] }),
     PlatformPlan: fakeModel({ uniques: ['planId', 'name'], defaults: () => ({ active: true, setupFee: 0, trialDays: null }) }),
     PlatformSettings: fakeModel({ uniques: ['key'] }),
-    DriverIssue: fakeModel({ defaults: () => ({ _id: require('crypto').randomBytes(12).toString('hex') }) }) // ids like MongoDB's
+    DriverIssue: fakeModel({ defaults: () => ({ _id: require('crypto').randomBytes(12).toString('hex') }) }), // ids like MongoDB's
+    LostItemReport: fakeModel({ uniques: ['reportId'] })
   };
 
   /** Replaces the real model modules in require.cache. Call before requiring routes or controllers. */
@@ -252,6 +253,7 @@ function createFakeDb() {
     let tripCounterSeq = 0;
     stub('models/tripCounterModel.js', { TripCounter: fakeModel({}), getNextTripId: async () => `amt_id_${String(++tripCounterSeq).padStart(6, '0')}` });
     stub('models/supportModels.js', { DriverIssue: db.DriverIssue });
+    stub('models/lostItemModel.js', { LostItemReport: db.LostItemReport });
     stub('models/riderPresenceModel.js', { RiderPresence: db.RiderPresence });
     stub('models/chatMessageModel.js', { ChatMessage: db.ChatMessage });
     stub('models/driverDutySessionModel.js', { DriverDutySession: db.DriverDutySession });

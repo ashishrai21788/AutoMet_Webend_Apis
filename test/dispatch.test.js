@@ -202,3 +202,24 @@ test('createRequest stores note and passenger, limits lengths, generates share l
   assert.equal(payload.is_for_other, 'true');
   assert.equal(saved.push_sent, true);
 });
+
+test('ridePushPayload carries surge multiplier when present', () => {
+  const tripsController = require('../controllers/tripsController');
+  const trip = {
+    trip_id: 'T10',
+    request_id: 'R10',
+    pickup: { address: 'P', lat: 28.5, lng: 77.4 },
+    drop: { address: 'D', lat: 28.6, lng: 77.5 },
+    distance_km: 12,
+    estimated_duration_min: 25,
+    fare: 250,
+    currency: 'INR',
+    surge_multiplier: 1.5,
+    status: 'REQUESTED'
+  };
+  const payload = tripsController.ridePushPayload(trip, 'Rider');
+  assert.equal(payload.surge_multiplier, '1.5');
+
+  const tripNormal = { ...trip, surge_multiplier: null };
+  assert.equal(tripsController.ridePushPayload(tripNormal, 'Rider').surge_multiplier, '1');
+});

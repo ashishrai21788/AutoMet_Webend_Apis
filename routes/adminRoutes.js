@@ -197,6 +197,11 @@ router.get('/business/audit.csv', requireAdmin('audit.view'), withBusiness, ops.
 router.get('/business/support/issues', requireAdmin('support.manage'), withBusiness, support.list);
 router.get('/business/support/issues/:id', requireAdmin('support.manage'), withBusiness, support.get);
 router.post('/business/support/issues/:id', requireAdmin('support.manage'), withBusiness, support.update);
+// ---- lost & found property reports ----
+const lostItems = require('../controllers/lostItemController');
+router.get('/business/support/lost-items', requireAdmin('support.manage'), withBusiness, lostItems.adminList);
+router.patch('/business/support/lost-items/:reportId', requireAdmin('support.manage'), withBusiness, lostItems.adminUpdate);
+router.post('/business/support/lost-items/:reportId/messages', requireAdmin('support.manage'), withBusiness, lostItems.addMessage);
 // ---- driver payouts (withdrawal requests the business pays and records) ----
 const payouts = require('../controllers/payoutsController');
 router.get('/business/payouts', requireAdmin('payments.view'), withBusiness, payouts.list);

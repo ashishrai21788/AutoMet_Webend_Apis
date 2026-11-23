@@ -262,6 +262,7 @@ function ridePushPayload(trip, riderName, extras = {}) {
     fare: String(trip.fare),
     currency: trip.currency,
     payment_mode: trip.payment_mode || 'CASH',
+    surge_multiplier: trip.surge_multiplier && trip.surge_multiplier > 1 ? String(trip.surge_multiplier) : '1',
     // a coupon the business funds is paid to the driver on top of what the rider pays (major units), so the offer can show the true amount
     coupon_covered: String(require('../lib/driverEarnings').couponCoveredMajor(trip))
   };
@@ -542,6 +543,7 @@ exports.createRequest = async (req, res) => {
       ride_note: rideNote || undefined,
       passenger: passenger || undefined,
       share_token: (passenger && passenger.phone) ? tripShare.newToken() : null,
+      surge_multiplier: (estimate.surge_multiplier && estimate.surge_multiplier > 1) ? estimate.surge_multiplier : undefined,
       fare: estimate.fare,
       currency: estimate.currency,
       distance_km: estimate.distance_km,
@@ -657,6 +659,7 @@ exports.createRequest = async (req, res) => {
       fare: String(estimate.fare),
       currency: estimate.currency,
       payment_mode: 'CASH',
+      surge_multiplier: (estimate.surge_multiplier && estimate.surge_multiplier > 1) ? String(estimate.surge_multiplier) : '1',
       ...(await offerExtras(trip, driver))
     };
     const pushResult = await sendRideRequestPushWithRetry(

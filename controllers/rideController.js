@@ -1474,6 +1474,9 @@ exports.getRideDetails = async (req, res) => {
         data.rider_trips = extras.rider_trips === '' ? null : Number(extras.rider_trips);
         data.rider_avg_rating = extras.rider_rating === '' ? null : Number(extras.rider_rating);
       } catch (_) { /* the screen shows the ride without them */ }
+      if (trip.surge_multiplier && trip.surge_multiplier > 1) {
+        data.surge_multiplier = trip.surge_multiplier;
+      }
       await addRideTypeNames([data]); // the ride type's name (Auto, VIP ...): it decides which vehicle the driver's own map marker shows
       // whether the rider's 4-digit PIN is needed to start this trip (the code itself is never sent to the driver)
       data.start_code_required = tripStartOtp.enabled();

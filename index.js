@@ -296,6 +296,7 @@ app.use('/api/v1/driver/summary', require('./routes/driverSummaryRoutes')); // T
 app.use('/api/v1/public', require('./routes/publicRoutes')); // Public business config for the rider/driver apps (X-App-Id), no sign-in
 app.use('/api/v1/payments', require('./routes/paymentRoutes')); // Payments: online (UPI) and cash collection, commission, provider webhooks
 app.use('/api/v1/trips', require('./routes/tripRoutes')); // Trip create-request (30s wait), driver-response, check-timeouts
+app.use('/api/v1/support/lost-items', require('./routes/lostItemRoutes')); // Lost and found reporting for completed rides
 
 // JSON Syntax Error Handler - must come before general error handler
 app.use((err, req, res, next) => {
