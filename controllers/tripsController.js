@@ -165,7 +165,11 @@ async function findAutoDriver(user, pickup, { exclude = [], vehicleType, categor
   for (const d of online) {
     if (await sameBusiness(user, d)) sameShop.push(d);
   }
-  const ranked = rankCandidates(sameShop, pickup, { exclude, vehicleType, categoryId, categoryName });
+  let favoriteDriverIds = [];
+  try {
+    favoriteDriverIds = await require('./riderPreferencesController').getFavoriteDriverIds(user && user.userId);
+  } catch (_) { /* optional preference boost */ }
+  const ranked = rankCandidates(sameShop, pickup, { exclude, vehicleType, categoryId, categoryName, favoriteDriverIds });
   for (const { driver, distanceKm } of ranked) {
     if (!isDriverReachable(driver).reachable) continue;
     if (await findDriverConflict(TripDetails, driver.driverId, { includePending: true })) continue;

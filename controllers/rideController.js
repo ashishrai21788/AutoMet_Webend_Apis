@@ -739,10 +739,12 @@ exports.cancelRideByUser = async (req, res) => {
  * Body: { ride_id | trip_id, user_id, stars (1-5), comment? (max 300 characters), tags? (quick feedback chips, see RATING_TAGS) }
  * 404 unknown trip · 403 not the rider's trip · 409 not completed yet / already rated · 400 bad input.
  */
+const TIP_ADJUST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
- * A tip from the rider to the driver for a finished ride, in the currency's major unit. One tip per ride, never more than twice the
- * fare (and never below the smallest unit), written with a conditional update so two taps cannot add it twice. The driver gets 100%
- * of it, paid the way the ride was. Returns { ok, status, message, minor } and never throws for a bad request.
+ * A tip from the rider to the driver for a finished ride, in the currency's major unit.
+ * Supports initial post-trip tipping AND post-trip tip adjustment (increases up to twice the fare within 7 days of completion).
+ * Written with a conditional update so concurrent requests cannot race. The driver gets 100% of it, paid the way the ride was.
  */
 async function recordTip(trip, userId, amount) {
   const { digitsOf, toMinor } = require('../lib/riderInvoice');
@@ -754,28 +756,101 @@ async function recordTip(trip, userId, amount) {
   if (minor > cap) return { ok: false, status: 400, message: 'A tip can be at most twice the fare.' };
   if (trip.user_id !== userId) return { ok: false, status: 403, message: 'You can only tip on your own ride.' };
   if (trip.status !== 'COMPLETED') return { ok: false, status: 409, message: 'You can tip once the ride is completed.' };
+
+  const existingMinor = Math.max(0, Math.round(Number(trip.tip_minor) || 0));
   const now = new Date();
-  const done = await TripDetails.findOneAndUpdate({ trip_id: trip.trip_id, status: 'COMPLETED', tip_minor: { $in: [0, null] } }, { $set: { tip_minor: minor, tip_at: now, updated_at: now } }, { new: true });
+  if (existingMinor > 0) {
+    if (trip.completed_at && now.getTime() - new Date(trip.completed_at).getTime() > TIP_ADJUST_WINDOW_MS) {
+      return { ok: false, status: 409, message: 'The post-trip window to adjust tips has closed.' };
+    }
+    if (minor === existingMinor) {
+      return { ok: true, minor, previousMinor: existingMinor, digits, adjusted: false, unchanged: true };
+    }
+    if (minor < existingMinor) {
+      return { ok: false, status: 400, message: 'A tip can only be increased once sent.' };
+    }
+    const updated = await TripDetails.findOneAndUpdate(
+      { trip_id: trip.trip_id, status: 'COMPLETED', tip_minor: existingMinor },
+      { $set: { tip_minor: minor, tip_at: now, updated_at: now } },
+      { new: true }
+    );
+    if (!updated) return { ok: false, status: 409, message: 'Could not update tip right now. Please try again.' };
+    await logTripEvent(trip.trip_id, 'RIDER_TIP_ADJUSTED', {
+      previous_minor: existingMinor,
+      amount_minor: minor,
+      delta_minor: minor - existingMinor,
+      adjusted_at: now.toISOString()
+    });
+    try {
+      const sym = currency === 'INR' ? '₹' : currency + ' ';
+      const shown = (minor / 10 ** digits).toFixed(digits);
+      const prevShown = (existingMinor / 10 ** digits).toFixed(digits);
+      await sendPushToDriver(trip.driver_id, {
+        title: 'Tip increased!',
+        body: `Your rider increased your tip to ${sym}${shown} (up from ${sym}${prevShown}).`,
+        channelId: 'driver_notifications',
+        data: {
+          type: 'TIP',
+          trip_id: String(trip.trip_id),
+          tip_amount: shown,
+          previous_amount: prevShown,
+          currency: String(currency),
+          adjusted: 'true'
+        }
+      });
+    } catch (_) { /* the tip is saved either way */ }
+    return { ok: true, minor, previousMinor: existingMinor, digits, adjusted: true };
+  }
+
+  const done = await TripDetails.findOneAndUpdate(
+    { trip_id: trip.trip_id, status: 'COMPLETED', tip_minor: { $in: [0, null] } },
+    { $set: { tip_minor: minor, tip_at: now, updated_at: now } },
+    { new: true }
+  );
   if (!done) return { ok: false, status: 409, message: 'You have already tipped on this ride.' };
   await logTripEvent(trip.trip_id, 'RIDER_TIPPED_DRIVER', { amount_minor: minor, tipped_at: now.toISOString() });
   try {
     const shown = (minor / 10 ** digits).toFixed(digits);
-    await sendPushToDriver(trip.driver_id, { title: 'You received a tip', body: `${currency === 'INR' ? '₹' : currency + ' '}${shown} from your last rider. Thank you for the great ride.`, channelId: 'driver_notifications', data: { type: 'TIP', trip_id: String(trip.trip_id) } });
+    await sendPushToDriver(trip.driver_id, {
+      title: 'You received a tip',
+      body: `${currency === 'INR' ? '₹' : currency + ' '}${shown} from your last rider. Thank you for the great ride.`,
+      channelId: 'driver_notifications',
+      data: {
+        type: 'TIP',
+        trip_id: String(trip.trip_id),
+        tip_amount: shown,
+        currency: String(currency),
+        adjusted: 'false'
+      }
+    });
   } catch (_) { /* the tip is saved either way */ }
-  return { ok: true, minor, digits };
+  return { ok: true, minor, previousMinor: 0, digits, adjusted: false };
 }
 
 exports.tipDriver = async (req, res) => {
   try {
     const body = req.body || {};
     const tripId = String(body.ride_id ?? body.trip_id ?? '').trim();
-    const userId = String(body.user_id ?? '').trim();
+    const userId = String(body.user_id ?? req.authActorId ?? '').trim();
     if (!tripId || !userId) return res.status(400).json({ success: false, message: 'Missing required fields: ride_id, user_id' });
     const trip = await TripDetails.findOne({ trip_id: tripId }).lean();
     if (!trip) return res.status(404).json({ success: false, message: 'Ride not found' });
     const r = await recordTip(trip, userId, body.amount);
     if (!r.ok) return res.status(r.status).json({ success: false, message: r.message });
-    return res.status(200).json({ success: true, message: 'Thank you. Your tip goes to your driver.', data: { ride_id: tripId, tip: r.minor / 10 ** r.digits } });
+    const msg = r.adjusted
+      ? 'Thank you! Your driver tip has been updated.'
+      : r.unchanged
+        ? 'Tip is already set to this amount.'
+        : 'Thank you. Your tip goes to your driver.';
+    return res.status(200).json({
+      success: true,
+      message: msg,
+      data: {
+        ride_id: tripId,
+        tip: r.minor / 10 ** r.digits,
+        ...(r.adjusted ? { adjusted: true, previous_tip: r.previousMinor / 10 ** r.digits } : {})
+      }
+    });
   } catch (error) {
     console.error('[tipDriver]', error);
     return res.status(500).json({ success: false, message: 'Could not add the tip' });
@@ -1461,6 +1536,8 @@ exports.getRideDetails = async (req, res) => {
       const toll = Math.max(0, Math.round(Number(trip.toll_minor) || 0));
       data.toll = toll / 10 ** d;
       if (trip.fare != null) data.total_paid = (toMinor(trip.fare, d) + toll) / 10 ** d;
+      const tipMinor = Math.max(0, Math.round(Number(trip.tip_minor) || 0));
+      if (tipMinor > 0) data.tip = tipMinor / 10 ** d;
     }
 
     const UserModel = createModel('users');
@@ -1495,6 +1572,10 @@ exports.getRideDetails = async (req, res) => {
     if (isUser) {
       const driverDoc = await DriverModel.findOne({ driverId: trip.driver_id });
       data.driver = toDriverProfileForDisplay(driverDoc);
+      if (trip.driver_id && trip.user_id) {
+        const fav = await require('./riderPreferencesController').isDriverFavorite(trip.user_id, trip.driver_id);
+        if (fav) data.is_favorite_driver = true;
+      }
       // where the driver is now and how far from the next stop (pickup until the ride starts, then the drop)
       const pos = driverDoc ? positionOf(driverDoc) : null;
       const live = ['ACCEPTED', 'DRIVER_ON_THE_WAY', 'ARRIVED', 'ON_GOING'].includes(trip.status);
@@ -1676,7 +1757,13 @@ exports.listTrips = async (req, res) => {
     const list = trips.map(({ _id, __v, start_otp_attempts, driver_penalty_minor, ...t }) => {
       const d = digitsOf(t.currency || 'INR');
       const toll = Math.max(0, Math.round(Number(t.toll_minor) || 0));
-      return { ...t, toll: toll / 10 ** d, ...(t.fare != null ? { total_paid: (toMinor(t.fare, d) + toll) / 10 ** d } : {}) };
+      const tipMinor = Math.max(0, Math.round(Number(t.tip_minor) || 0));
+      return {
+        ...t,
+        toll: toll / 10 ** d,
+        ...(tipMinor > 0 ? { tip: tipMinor / 10 ** d } : {}),
+        ...(t.fare != null ? { total_paid: (toMinor(t.fare, d) + toll) / 10 ** d } : {})
+      };
     });
     await addRideTypeNames(list);
     res.status(200).json({

@@ -298,6 +298,9 @@ async function tripDetail(req, res) {
   let category = null;
   try { category = t.category_id ? await req.data.findOne(VehicleCategory, { categoryId: t.category_id }) : null; } catch (_) { /* optional */ }
   const earn = earningsFor(t, req.business);
+  const digits = require('../lib/riderInvoice').digitsOf(currency);
+  const tipMinor = Math.max(0, Math.round(Number(t.tip_minor) || 0));
+  const tip = tipMinor / 10 ** digits;
   const endedAt = t.completed_at || t.cancelled_at || null;
   const recent = endedAt && now.getTime() - new Date(endedAt).getTime() <= CALL_WINDOW_MS;
   const pay = DT.payMode(t);
@@ -330,7 +333,9 @@ async function tripDetail(req, res) {
       couponCovered: earn.coupon_discount_funded || 0,
       platformFeePercent: earn.platform_fee_percent,
       platformFee: earn.platform_fee,
+      tip,
       earnings: earn.earnings,
+      totalEarningsWithTip: cancelled ? 0 : Math.round((earn.earnings + tip) * 10 ** digits) / 10 ** digits,
       note: cancelled ? null : (pay === 'CASH' ? 'Collected in cash from the passenger.' : 'Amount will be credited to your wallet within 24 hours.')
     },
     timeline: DT.timelineOf(t),

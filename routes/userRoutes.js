@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const userController = require('../controllers/userController');
+const riderPreferencesController = require('../controllers/riderPreferencesController');
 const tripsController = require('../controllers/tripsController');
 const { requireAuth } = require('../lib/authMiddleware');
 const supportController = require('../controllers/supportController');
@@ -50,6 +51,15 @@ router.get('/issues', requireAuth({ roles: ['user'] }), supportController.myRide
 // Active coupon and discount offers for rider
 router.get('/coupons', requireAuth({ roles: ['user'] }), tripsController.listCoupons);
 router.get('/offers', requireAuth({ roles: ['user'] }), tripsController.listCoupons);
+
+// Saved places (Home, Work, custom places) & favorite drivers
+router.get('/saved-places', requireAuth({ roles: ['user'] }), riderPreferencesController.listSavedPlaces);
+router.post('/saved-places', requireAuth({ roles: ['user'] }), riderPreferencesController.upsertSavedPlace);
+router.delete('/saved-places/:placeId', requireAuth({ roles: ['user'] }), riderPreferencesController.deleteSavedPlace);
+
+router.get('/favorite-drivers', requireAuth({ roles: ['user'] }), riderPreferencesController.listFavoriteDrivers);
+router.post('/favorite-drivers', requireAuth({ roles: ['user'] }), riderPreferencesController.addFavoriteDriver);
+router.delete('/favorite-drivers/:driverId', requireAuth({ roles: ['user'] }), riderPreferencesController.removeFavoriteDriver);
 
 // Resend OTP - users_otp
 router.post('/resend-otp', ...sendLimit, userController.resendUserOtp);

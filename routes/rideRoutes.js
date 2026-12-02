@@ -47,6 +47,8 @@ router.post(
   rideController.tipDriver
 );
 
+router.patch('/tip', requireAuth({ roles: ['user'], enforceBodyUserId: true }), rideController.tipDriver);
+
 // the driver cancels an accepted ride before the trip starts
 router.post(
   '/driver-cancel',
