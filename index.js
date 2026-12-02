@@ -145,7 +145,7 @@ app.use('/api', (req, res, next) => {
       : 'Check GET /health or GET /api/health for dbConnected status. Fix MongoDB credentials in .env and restart the server.';
     return res.status(503).json({
       success: false,
-      message: Database connection not available. All /api/* routes need . Check server logs for connection errors and ensure database is reachable.,
+      message: `Database connection not available. All /api/* routes need ${dbName}. Check server logs for connection errors and ensure database is reachable.`,
       error: 'DATABASE_CONNECTION_ERROR',
       timestamp: new Date().toISOString(),
       retryAfter: 30,
