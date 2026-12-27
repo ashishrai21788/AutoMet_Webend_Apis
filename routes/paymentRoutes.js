@@ -16,6 +16,11 @@ router.post('/webhook/:provider', createLimiter({ name: 'payments-webhook', wind
 router.post('/jobs/run', requireSchedulerSecret, payments.runJobs);
 
 router.get('/methods', either, payments.methods);
+router.get('/cards', rider, payments.cardsList);
+router.post('/cards/setup-intent', rider, actor('payments-cards-setup', 20), payments.cardsSetupIntent);
+router.post('/cards/confirm', rider, actor('payments-cards-confirm', 20), payments.cardsConfirm);
+router.patch('/cards/:cardId/default', rider, actor('payments-cards-default', 30), payments.cardsSetDefault);
+router.delete('/cards/:cardId', rider, actor('payments-cards-delete', 20), payments.cardsDelete);
 router.post('/create', rider, actor('payments-create', 30), payments.create);
 router.get('/trip/:tripId', either, payments.forTrip);
 router.post('/cash/confirm', driver, actor('payments-cash', 60), payments.confirmCash);

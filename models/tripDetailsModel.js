@@ -49,6 +49,7 @@ const tripDetailsSchema = new mongoose.Schema({
   estimated_duration_min: { type: Number, default: null },
   fare_basis: { type: String, default: null, enum: ['ESTIMATE', 'ACTUAL', null] },
   payment_mode: { type: String, default: 'CASH', trim: true },
+  payment_method_id: { type: String, default: null, trim: true },
   /** UNPAID until the fare is settled: a verified online payment, or the driver confirming the cash. Only the server sets it (lib/payments/service.js). */
   payment_status: { type: String, default: 'UNPAID', trim: true },
   payment_id: { type: String, default: null },

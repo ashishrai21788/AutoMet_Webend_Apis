@@ -1361,8 +1361,12 @@ exports.updateTripStatus = async (req, res) => {
           // a bonus the driver has just earned by this trip is credited now (safe to repeat: it can only be credited once)
           await require('../lib/incentives').settle({ tenantId: tenant && tenant.tenantId, driverId: done.driver_id, currency: snap.currency });
           // the cash fare now waits for the driver to confirm it (a failure here never fails the completion; the driver's confirmation creates it too)
-          if (tenant && tenant.tenantId && String(done.payment_mode || 'CASH').toUpperCase() === 'CASH') {
+          const doneMode = String(done.payment_mode || 'CASH').toUpperCase();
+          if (tenant && tenant.tenantId && doneMode === 'CASH') {
             await require('../lib/payments/cash').ensureCashPayment({ tenantId: tenant.tenantId, trip: await TripDetails.findOne({ trip_id: tripId }).lean() });
+          } else if (tenant && tenant.tenantId && doneMode === 'CARD') {
+            const refreshedDone = await TripDetails.findOne({ trip_id: tripId }).lean();
+            await require('../lib/payments/service').autoChargeCompletedRide({ tenantId: tenant.tenantId, trip: refreshedDone });
           }
         } catch (e) { console.warn('[earnings] not fixed at completion for', tripId, e.message); }
       }

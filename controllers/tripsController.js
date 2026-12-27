@@ -438,6 +438,34 @@ exports.createRequest = async (req, res) => {
       return res.status(409).json({ success: false, message: 'This driver is not available for rides right now.', error: gate.code, data: { driver_id: driverId, code: gate.code } });
     }
     const tenant = await tenantForAccount(user);
+    const { tenantPayments } = require('../lib/payments/config');
+    const payCfg = tenantPayments(tenant);
+    const requestedPayMode = body.payment_mode != null ? String(body.payment_mode).trim().toUpperCase() : 'CASH';
+    let paymentMode = 'CASH';
+    let paymentMethodId = null;
+    if (requestedPayMode === 'CARD') {
+      if (!payCfg.enabledMethods.includes('CARD') || !payCfg.provider) {
+        return res.status(400).json({ success: false, message: 'Card payments are not enabled for this business.', error: 'METHOD_NOT_ENABLED' });
+      }
+      const cardsSvc = require('../lib/payments/cards');
+      const requestedCardId = body.payment_method_id != null ? String(body.payment_method_id).trim() : null;
+      const chosen = await cardsSvc.findOwnedCard({ tenantId: tenant && tenant.tenantId, userId, cardId: requestedCardId }).catch((e) => e);
+      if (chosen instanceof Error) {
+        return res.status(chosen.status || 400).json({ success: false, message: chosen.message, error: chosen.code || 'CARD_NOT_FOUND' });
+      }
+      if (!chosen) {
+        return res.status(400).json({ success: false, message: 'Please add a card first before booking by card.', error: 'CARD_REQUIRED' });
+      }
+      paymentMode = 'CARD';
+      paymentMethodId = chosen.cardId;
+    } else if (requestedPayMode === 'UPI') {
+      if (!payCfg.enabledMethods.includes('UPI') || !payCfg.provider) {
+        return res.status(400).json({ success: false, message: 'Online payment is not enabled for this business.', error: 'METHOD_NOT_ENABLED' });
+      }
+      paymentMode = 'UPI';
+    } else if (requestedPayMode !== 'CASH' && requestedPayMode !== '') {
+      return res.status(400).json({ success: false, message: `Unsupported payment mode: ${requestedPayMode}`, error: 'UNSUPPORTED_METHOD' });
+    }
     const couponCode = body.coupon_code != null ? String(body.coupon_code).trim() : '';
     const pricing = await priceTripWithCoupon(await loadPricingConfig(tenant), {
       pickup: { lat: pickupLat, lng: pickupLng },
@@ -561,7 +589,8 @@ exports.createRequest = async (req, res) => {
       region_id: estimate.region_id || null,
       category_id: estimate.category_id || null,
       tenant_id: tenant ? tenant.tenantId : null,
-      payment_mode: 'CASH',
+      payment_mode: paymentMode,
+      payment_method_id: paymentMethodId,
       status: 'REQUESTED',
       dispatch_mode: autoDispatch ? 'AUTO' : 'MANUAL',
       dispatch_attempted: [driverId],

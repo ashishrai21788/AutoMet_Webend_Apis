@@ -50,7 +50,7 @@ const paymentSchema = new mongoose.Schema({
   riderId: { type: String, default: null },
   driverId: { type: String, default: null },
   purpose: { type: String, enum: ['FARE', 'COMMISSION'], default: 'FARE' },
-  method: { type: String, enum: ['CASH', 'UPI'], required: true },
+  method: { type: String, enum: ['CASH', 'UPI', 'CARD'], required: true },
   provider: { type: String, default: null },
   amountMinor: { type: Number, required: true, min: 0 },
   currency: { type: String, required: true },
@@ -62,6 +62,7 @@ const paymentSchema = new mongoose.Schema({
   idempotencyKey: { type: String, required: true },
   providerOrderId: { type: String, default: null },
   providerPaymentId: { type: String, default: null },
+  savedCardId: { type: String, default: null },
   expiresAt: { type: Date, default: null },
   /** { rule, commissionMinor, netMinor }: the split fixed when the trip was finalised */
   commission: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -165,4 +166,39 @@ discrepancySchema.index({ tenantId: 1, key: 1 }, { unique: true });
 discrepancySchema.index({ tenantId: 1, status: 1, firstSeenAt: -1 });
 const PaymentDiscrepancy = mongoose.models.PaymentDiscrepancy || mongoose.model('PaymentDiscrepancy', discrepancySchema);
 
-module.exports = { LedgerTxn, Payment, PaymentEvent, PaymentRefund, PaymentDiscrepancy };
+/** Stripe Customer ID per rider per business (never exposes or holds card PAN/CVV). */
+const riderStripeCustomerSchema = new mongoose.Schema({
+  tenantId: { type: String, required: true, index: true },
+  userId: { type: String, required: true, index: true },
+  stripeCustomerId: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+}, { collection: 'rider_stripe_customers' });
+riderStripeCustomerSchema.index({ tenantId: 1, userId: 1 }, { unique: true });
+riderStripeCustomerSchema.index({ stripeCustomerId: 1 }, { unique: true });
+const RiderStripeCustomer = mongoose.models.RiderStripeCustomer || mongoose.model('RiderStripeCustomer', riderStripeCustomerSchema);
+
+/** Tokenized card metadata saved via Stripe SetupIntent. Never stores PAN or CVV. */
+const riderSavedCardSchema = new mongoose.Schema({
+  tenantId: { type: String, required: true, index: true },
+  cardId: { type: String, required: true, unique: true },
+  userId: { type: String, required: true, index: true },
+  stripeCustomerId: { type: String, required: true },
+  paymentMethodId: { type: String, required: true },
+  brand: { type: String, default: 'card' },
+  last4: { type: String, required: true },
+  expMonth: { type: Number, required: true },
+  expYear: { type: Number, required: true },
+  funding: { type: String, default: null },
+  country: { type: String, default: null },
+  holderName: { type: String, default: null },
+  fingerprint: { type: String, default: null },
+  isDefault: { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+}, { collection: 'rider_saved_cards' });
+riderSavedCardSchema.index({ tenantId: 1, userId: 1, paymentMethodId: 1 }, { unique: true });
+riderSavedCardSchema.index({ tenantId: 1, userId: 1, isDefault: 1 });
+const RiderSavedCard = mongoose.models.RiderSavedCard || mongoose.model('RiderSavedCard', riderSavedCardSchema);
+
+module.exports = { LedgerTxn, Payment, PaymentEvent, PaymentRefund, PaymentDiscrepancy, RiderStripeCustomer, RiderSavedCard };

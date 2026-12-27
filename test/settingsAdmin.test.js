@@ -110,7 +110,8 @@ test('UPI can be switched on only with a provider that can really be used, and c
   const none = await call(P.adminSettingsUpdate, { body: { enabledMethods: ['CASH', 'UPI'] } });
   assert.match(none.body.errors.provider, /Choose a provider/);
   assert.match((await call(P.adminSettingsUpdate, { body: { enabledMethods: ['UPI'], provider: 'MOCK' } })).body.errors.enabledMethods, /Cash must stay/);
-  assert.match((await call(P.adminSettingsUpdate, { body: { enabledMethods: ['CASH', 'CARD'] } })).body.errors.enabledMethods, /Unknown payment method/);
+  assert.match((await call(P.adminSettingsUpdate, { body: { enabledMethods: ['CASH', 'CRYPTO'] } })).body.errors.enabledMethods, /Unknown payment method/);
+  assert.match((await call(P.adminSettingsUpdate, { body: { enabledMethods: ['CASH', 'CARD'] } })).body.errors.provider, /Choose a provider/);
   assert.ok((await call(P.adminSettingsUpdate, { body: { enabledMethods: ['CASH'], paymentWindowMinutes: 2 } })).body.errors.paymentWindowMinutes);
   assert.ok((await call(P.adminSettingsUpdate, { body: { enabledMethods: ['CASH'], commissionRecovery: 'WHENEVER' } })).body.errors.commissionRecovery);
   assert.equal((await audits('payments.settings_updated')).length, 1, 'refused changes are not audited as changes');

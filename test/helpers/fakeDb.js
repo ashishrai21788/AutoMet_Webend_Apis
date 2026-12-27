@@ -212,6 +212,8 @@ function createFakeDb() {
     PaymentRefund: fakeModel({ uniques: ['refundId', ['tenantId', 'idempotencyKey']], defaults: () => ({ status: 'REQUESTED', commissionMinor: 0, netMinor: 0, duplicateCapture: false, version: 0, createdAt: new Date(), updatedAt: new Date() }) }),
     PaymentDiscrepancy: fakeModel({ uniques: ['discrepancyId', ['tenantId', 'key']], defaults: () => ({ status: 'OPEN', reopenedCount: 0, firstSeenAt: new Date(), lastSeenAt: new Date() }) }),
     PaymentEvent: fakeModel({ uniques: [['provider', 'eventId']], defaults: () => ({ receivedAt: new Date() }) }),
+    RiderStripeCustomer: fakeModel({ uniques: [['tenantId', 'userId'], 'stripeCustomerId'], defaults: () => ({ createdAt: new Date(), updatedAt: new Date() }) }),
+    RiderSavedCard: fakeModel({ uniques: ['cardId', ['tenantId', 'userId', 'paymentMethodId']], defaults: () => ({ brand: 'card', isDefault: false, createdAt: new Date(), updatedAt: new Date() }) }),
     SosAlert: fakeModel({ uniques: ['sosId'], defaults: () => ({ status: 'OPEN', presses: 1, locations: [], createdAt: new Date() }) }),
     SetupDraft: fakeModel({ uniques: ['draftId'], defaults: () => ({ createdAt: new Date(), updatedAt: new Date() }) }),
     PricingSchedule: fakeModel({ uniques: ['scheduleId'], defaults: () => ({ status: 'SCHEDULED', createdAt: new Date() }) }),
@@ -264,7 +266,7 @@ function createFakeDb() {
     stub('models/legalModel.js', { LegalDocument: db.LegalDocument, LegalAcceptance: db.LegalAcceptance });
     stub('models/pricingModels.js', { FareRuleDraft: db.FareRuleDraft, PricingVersion: db.PricingVersion, PricingSchedule: db.PricingSchedule, CancellationPolicyChange: db.CancellationPolicyChange });
     stub('models/sosModel.js', { SosAlert: db.SosAlert });
-    stub('models/paymentModels.js', { LedgerTxn: db.LedgerTxn, Payment: db.Payment, PaymentEvent: db.PaymentEvent, PaymentRefund: db.PaymentRefund, PaymentDiscrepancy: db.PaymentDiscrepancy });
+    stub('models/paymentModels.js', { LedgerTxn: db.LedgerTxn, Payment: db.Payment, PaymentEvent: db.PaymentEvent, PaymentRefund: db.PaymentRefund, PaymentDiscrepancy: db.PaymentDiscrepancy, RiderStripeCustomer: db.RiderStripeCustomer, RiderSavedCard: db.RiderSavedCard });
     stub('models/setupDraftModel.js', { SetupDraft: db.SetupDraft });
     stub('models/configVersionModel.js', { ConfigVersion: db.ConfigVersion });
     stub('models/couponModel.js', { Coupon: db.Coupon, CouponUse: db.CouponUse, CouponRedemption: db.CouponRedemption });

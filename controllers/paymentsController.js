@@ -34,7 +34,8 @@ const recovery = require('../lib/payments/recovery');
 const commission = require('../lib/payments/commission');
 const reconcile = require('../lib/payments/reconcile');
 const ledger = require('../lib/ledger');
-const { tenantPayments, mockEnabled } = require('../lib/payments/config');
+const { tenantPayments, mockEnabled, ONLINE_METHODS, isOnlineMethod, stripePublishableKey } = require('../lib/payments/config');
+const cards = require('../lib/payments/cards');
 const { SCENARIOS } = require('../lib/payments/adapters/mock');
 
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, message: 'OK', data });
@@ -59,11 +60,15 @@ function publicPayment(p, role, checkout = null) {
   if (!p) return null;
   const out = {
     payment_id: p.paymentId, trip_id: p.purpose === 'COMMISSION' ? null : p.tripId, purpose: p.purpose, method: p.method, status: p.status, refund_status: p.refundStatus,
-    amount_minor: p.amountMinor, currency: p.currency, refunded_minor: p.refundedMinor || 0, cash_state: p.cashState || null, awaiting_verification: p.method === 'UPI' && (p.status === 'PENDING' || p.status === 'CREATED'),
+    amount_minor: p.amountMinor, currency: p.currency, refunded_minor: p.refundedMinor || 0, cash_state: p.cashState || null, awaiting_verification: isOnlineMethod(p.method) && (p.status === 'PENDING' || p.status === 'CREATED'),
     expires_at: p.expiresAt || null, created_at: p.createdAt, paid_at: p.succeededAt || null
   };
+  if (p.savedCardId) out.saved_card_id = p.savedCardId;
   if (checkout && checkout.upiUrl) {
     out.upi_url = checkout.upiUrl;
+  } else if (checkout && checkout.provider === 'STRIPE') {
+    out.checkout = checkout;
+    out.requires_action = !!checkout.requiresAction;
   } else if (p.method === 'UPI' && (p.status === 'PENDING' || p.status === 'CREATED')) {
     const amountMajor = ((p.amountMinor || 0) / 100).toFixed(2);
     out.upi_url = `upi://pay?pa=automet@upi&pn=AutoMet&tr=${p.paymentId}&am=${amountMajor}&cu=${p.currency || 'INR'}&tn=${encodeURIComponent((p.purpose === 'COMMISSION' ? 'Commission ' : 'Ride ') + p.paymentId)}`;
@@ -78,15 +83,25 @@ exports.methods = guard(async (req, res) => {
   const tenantId = await tenantOf(req);
   const tenant = await svc.loadTenant(tenantId);
   const cfg = tenantPayments(tenant);
-  const online = cfg.enabledMethods.includes('UPI') && !!cfg.provider;
-  return ok(res, { methods: cfg.enabledMethods.filter((m) => m === 'CASH' || online), mock: online && cfg.provider === 'MOCK' && mockEnabled() });
+  const hasOnline = !!cfg.provider && cfg.enabledMethods.some((m) => ONLINE_METHODS.includes(m));
+  const payload = {
+    methods: cfg.enabledMethods.filter((m) => m === 'CASH' || hasOnline),
+    mock: hasOnline && cfg.provider === 'MOCK' && mockEnabled()
+  };
+  if (hasOnline && cfg.provider === 'STRIPE' && cfg.enabledMethods.includes('CARD')) {
+    const pubKey = stripePublishableKey();
+    if (pubKey) payload.stripe_publishable_key = pubKey;
+  }
+  return ok(res, payload);
 });
 
 exports.create = guard(async (req, res) => {
-  const tripId = String((req.body && (req.body.trip_id || req.body.ride_id)) || '').trim();
+  const b = req.body || {};
+  const tripId = String(b.trip_id || b.ride_id || '').trim();
   if (!tripId) return fail(res, 400, 'trip_id is required', 'BAD_REQUEST');
-  const method = String((req.body && req.body.method) || 'UPI').toUpperCase();
-  const r = await svc.createPayment({ tenantId: await tenantOf(req), tripId, riderId: req.authActorId, method, idempotencyKey: keyOf(req) });
+  const method = String(b.method || 'UPI').toUpperCase();
+  const savedCardId = b.payment_method_id ? String(b.payment_method_id).trim() : null;
+  const r = await svc.createPayment({ tenantId: await tenantOf(req), tripId, riderId: req.authActorId, method, savedCardId, idempotencyKey: keyOf(req) });
   const pub = publicPayment(r.payment, 'user', r.checkout); return ok(res, { payment: pub, created: r.created, checkout: r.checkout || null }, r.created ? 201 : 200);
 });
 
@@ -97,7 +112,46 @@ exports.forTrip = guard(async (req, res) => {
   if (!mine) return fail(res, 404, 'Ride not found', 'NOT_FOUND');
   const rows = ((await Payment.find({ tenantId, tripId: trip.trip_id, purpose: 'FARE' }).lean()) || []).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const live = rows.find((p) => p.live) || rows[0] || null;
-  return ok(res, { trip_payment_status: trip.payment_status || 'UNPAID', payment: publicPayment(live, req.authRole === 'driver' ? 'driver' : 'user'), attempts: rows.length });
+  let checkout = null;
+  if (req.authRole === 'user' && live && live.provider === 'STRIPE' && live.providerOrderId && live.status === 'PENDING') {
+    try {
+      const seen = await require('../lib/payments/adapters').getAdapter('STRIPE').fetchPayment(live.providerOrderId);
+      checkout = seen && seen.checkout ? seen.checkout : null;
+    } catch (_) { /* ignore transient provider fetch */ }
+  }
+  return ok(res, { trip_payment_status: trip.payment_status || 'UNPAID', payment: publicPayment(live, req.authRole === 'driver' ? 'driver' : 'user', checkout), attempts: rows.length });
+});
+
+exports.cardsList = guard(async (req, res) => {
+  const list = await cards.listCards({ tenantId: await tenantOf(req), userId: req.authActorId });
+  return ok(res, { cards: list.map(cards.publicCard) });
+});
+
+exports.cardsSetupIntent = guard(async (req, res) => {
+  const session = await cards.createSetupSession({ tenantId: await tenantOf(req), userId: req.authActorId });
+  return ok(res, session, 201);
+});
+
+exports.cardsConfirm = guard(async (req, res) => {
+  const b = req.body || {};
+  const r = await cards.confirmSetup({
+    tenantId: await tenantOf(req),
+    userId: req.authActorId,
+    setupIntentId: b.setup_intent_id,
+    holderName: b.holder_name || null,
+    makeDefault: b.make_default === undefined ? null : !!b.make_default
+  });
+  return ok(res, { card: cards.publicCard(r.card), duplicate: !!r.duplicate }, r.duplicate ? 200 : 201);
+});
+
+exports.cardsSetDefault = guard(async (req, res) => {
+  const updated = await cards.setDefaultCard({ tenantId: await tenantOf(req), userId: req.authActorId, cardId: String(req.params.cardId) });
+  return ok(res, { card: cards.publicCard(updated) });
+});
+
+exports.cardsDelete = guard(async (req, res) => {
+  const r = await cards.deleteCard({ tenantId: await tenantOf(req), userId: req.authActorId, cardId: String(req.params.cardId) });
+  return ok(res, { deleted_card_id: r.deletedCardId, next_default_card_id: r.nextDefaultCardId });
 });
 
 exports.refresh = guard(async (req, res) => {
