@@ -6,8 +6,9 @@ const { sendPushToDriver, sendPushToUser } = require('../lib/pushNotification');
 const { AdminAudit } = require('../models/adminModels');
 const c = require('./fleet/common');
 
-const VALID_CATEGORIES = ['PHONE', 'WALLET', 'BAG', 'KEYS', 'CLOTHING', 'ELECTRONICS', 'OTHER'];
+const VALID_CATEGORIES = ['PHONE', 'WALLET', 'BAG', 'KEYS', 'CLOTHING', 'ELECTRONICS', 'DOCUMENTS', 'OTHER'];
 const VALID_STATUSES = ['OPEN', 'FOUND', 'RETURNED', 'CLOSED'];
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // 1. Create a lost/found report for a completed or cancelled trip
 exports.create = c.handle(async (req, res) => {
@@ -133,6 +134,9 @@ exports.addMessage = c.handle(async (req, res) => {
 
   const report = await LostItemReport.findOne({ reportId });
   if (!report) return c.fail(res, 404, 'Lost item report not found');
+  if (req.business && report.tenantId && report.tenantId !== req.business.tenantId) {
+    return c.fail(res, 404, 'Lost item report not found');
+  }
 
   const userId = req.user ? (req.user.userId || req.authActorId) : null;
   const driverId = req.driver ? req.driver.driverId : (req.ownDriver ? req.ownDriver.driverId : null);
@@ -177,7 +181,7 @@ exports.adminList = c.handle(async (req, res) => {
     query.status = status;
   }
   if (req.query.q) {
-    const q = String(req.query.q).trim();
+    const q = escapeRegex(String(req.query.q).trim());
     query.$or = [
       { reportId: { $regex: q, $options: 'i' } },
       { tripId: { $regex: q, $options: 'i' } },

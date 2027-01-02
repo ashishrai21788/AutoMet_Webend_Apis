@@ -59,7 +59,13 @@ exports.sendOTP = async (req, res) => {
     // Set expiration time (5 minutes from now)
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
-    // Find existing OTP record for this driver
+    // Find existing OTP record for this driver (guard suspended/deleted)
+    if (driver.deletedAt) {
+      return res.status(404).json({ success: false, message: 'Driver not found', data: { driverId } });
+    }
+    if (driver.accountStatus === 'SUSPENDED') {
+      return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
+    }
     let otpRecord = await DriverOTP.findOne({ driverId });
 
     if (otpRecord) {
@@ -156,6 +162,12 @@ exports.generateOTP = async (req, res) => {
     }
 
     // Generate 6-digit OTP
+    if (driver.deletedAt) {
+      return res.status(404).json({ success: false, message: 'Driver not found', data: { driverId } });
+    }
+    if (driver.accountStatus === 'SUSPENDED') {
+      return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
+    }
     const otp = generateOtp(driver.phone);
     
     // Set expiration time (5 minutes from now)
@@ -494,6 +506,12 @@ exports.resendOTP = async (req, res) => {
     }
 
     // Generate new 6-digit OTP
+    if (driver.deletedAt) {
+      return res.status(404).json({ success: false, message: 'Driver not found', data: { driverId } });
+    }
+    if (driver.accountStatus === 'SUSPENDED') {
+      return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
+    }
     const otp = generateOtp(driver.phone);
     
     // Set expiration time (5 minutes from now)

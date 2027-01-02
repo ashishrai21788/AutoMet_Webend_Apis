@@ -1389,6 +1389,10 @@ exports.updateTripStatus = async (req, res) => {
     if (!trip) {
       return res.status(404).json({ success: false, message: 'Trip not found', data: { trip_id: tripId } });
     }
+    const ownerCheck = assertAuthenticatedDriverOwnsTrip(req, trip.driver_id);
+    if (!ownerCheck.ok) {
+      return res.status(ownerCheck.status).json({ success: false, message: ownerCheck.message });
+    }
     const allowedFrom = STATUS_TRANSITIONS[status];
     if (!allowedFrom.includes(trip.status)) {
       return res.status(400).json({

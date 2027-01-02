@@ -166,7 +166,7 @@ exports.registerUser = async (req, res) => {
       success: true,
       message: 'User registered successfully. OTP sent for verification.',
       data: {
-        user: ensureAllUserFields(user),
+        user: publicUser(user),
         otp: { expiresAt, message: 'Verify using the OTP sent to your phone.' }
       }
     });
@@ -209,7 +209,7 @@ exports.loginUser = async (req, res) => {
       }
     }
 
-    if (!user) {
+    if (!user || user.deletedAt) {
       return res.status(404).json({
         success: false,
         message: 'User not found with this phone number',
@@ -247,7 +247,7 @@ exports.loginUser = async (req, res) => {
       success: true,
       message: 'OTP sent to your registered phone number',
       data: {
-        user: ensureAllUserFields(user),
+        user: publicUser(user),
         otp: { ...(testCodeFor(user.phone) ? { otp: testCodeFor(user.phone) } : {}), expiresAt, message: 'Verify OTP to complete login.' }
       }
     });

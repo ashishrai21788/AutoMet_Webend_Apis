@@ -119,7 +119,7 @@ exports.forTrip = guard(async (req, res) => {
       checkout = seen && seen.checkout ? seen.checkout : null;
     } catch (_) { /* ignore transient provider fetch */ }
   }
-  return ok(res, { trip_payment_status: trip.payment_status || 'UNPAID', payment: publicPayment(live, req.authRole === 'driver' ? 'driver' : 'user', checkout), attempts: rows.length });
+  return ok(res, { trip_payment_status: trip.payment_status || 'UNPAID', trip_payment_mode: trip.payment_mode || 'CASH', payment: publicPayment(live, req.authRole === 'driver' ? 'driver' : 'user', checkout), attempts: rows.length });
 });
 
 exports.cardsList = guard(async (req, res) => {

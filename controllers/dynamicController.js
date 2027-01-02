@@ -174,6 +174,17 @@ const ensureAllDriverFields = (driver) => {
 // Export ensureAllDriverFields for use in other controllers
 exports.ensureAllDriverFields = ensureAllDriverFields;
 
+// Public-safe view of a driver before OTP authentication completes (strips session token and device identifiers).
+const publicDriver = (driver) => {
+  if (!driver) return driver;
+  const d = { ...driver };
+  delete d.passwordHash;
+  delete d.accessToken;
+  delete d.fcmToken;
+  delete d.deviceId;
+  return d;
+};
+
 // Validate collection name for dynamic routes
 function validateCollectionName(collectionName, res) {
   if (!ALLOWED_COLLECTIONS.includes(collectionName.toLowerCase())) {
@@ -518,7 +529,7 @@ const createDriver = async (req, res, DriverModel) => {
       success: true,
       message: 'Driver created successfully. OTP sent for verification.',
       data: {
-        driver: driverWithAllFields,
+        driver: publicDriver(driverWithAllFields),
         otp: {
           expiresAt: expiresAt,
           message: 'Please verify your account using the OTP sent to your email and phone'
@@ -578,13 +589,21 @@ exports.loginDriver = async (req, res) => {
       }
     }
 
-    if (!driver) {
+    if (!driver || driver.deletedAt) {
       return res.status(404).json({
         success: false,
         message: 'Driver not found with this phone number',
         data: {
           phoneNumber: phoneNumber
         }
+      });
+    }
+    if (driver.accountStatus === 'SUSPENDED') {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account is suspended. Please contact support.',
+        error: 'ACCOUNT_SUSPENDED',
+        data: null
       });
     }
 
@@ -650,7 +669,7 @@ exports.loginDriver = async (req, res) => {
       success: true,
       message: 'OTP sent to your registered phone number',
       data: {
-        driver: driverWithAllFields, // All driver fields
+        driver: publicDriver(driverWithAllFields),
         otp: {
           // only present for allow-listed test numbers (lib/testLogin.js); the app fills it in by itself
           ...(testCodeFor(driver.phone) ? { otp: testCodeFor(driver.phone) } : {}),
@@ -2732,14 +2751,18 @@ exports.updateIssueStatus = async (req, res) => {
 // Get Driver Notifications API
 exports.getDriverNotifications = async (req, res) => {
   try {
-    const { driverId } = req.query; // Optional driverId filter from query params
+    const requestedId = req.query.driverId ? String(req.query.driverId).trim() : null;
+    const authDriverId = req.authRole === 'driver' && req.authActorId ? String(req.authActorId) : null;
+    if (authDriverId && requestedId && requestedId !== authDriverId) {
+      return res.status(403).json({ success: false, message: 'You can only read your own notifications', data: null });
+    }
+    const driverId = authDriverId || requestedId;
 
     // Access the driver_notification collection
     const mongoose = require('../lib/db/mongoose');
     const db = mongoose.connection.db;
     const notificationsCollection = db.collection('driver_notification');
 
-    // Build query - filter by driverId if provided
     const query = {};
     if (driverId) {
       query.driverId = driverId;
@@ -2889,7 +2912,12 @@ exports.sendDriverNotification = async (req, res) => {
 exports.updateNotificationReadStatus = async (req, res) => {
   try {
     const { driver_id, driverId, notificationIds } = req.body; // driver_id and array of notification IDs
-    const driverIdValue = driver_id || driverId; // Support both driver_id and driverId
+    const requestedDriverId = driver_id || driverId; // Support both driver_id and driverId
+    const authDriverId = req.authRole === 'driver' && req.authActorId ? String(req.authActorId) : null;
+    if (authDriverId && requestedDriverId && String(requestedDriverId) !== authDriverId) {
+      return res.status(403).json({ success: false, message: 'You can only update your own notifications', data: null });
+    }
+    const driverIdValue = authDriverId || requestedDriverId;
 
     // Validate required fields
     if (!driverIdValue) {
@@ -3043,7 +3071,12 @@ exports.updateNotificationReadStatus = async (req, res) => {
 exports.markAllDriverNotificationsRead = async (req, res) => {
   try {
     const { driverId, driver_id } = req.query;
-    const driverIdValue = driverId || driver_id;
+    const requestedDriverId = driverId || driver_id;
+    const authDriverId = req.authRole === 'driver' && req.authActorId ? String(req.authActorId) : null;
+    if (authDriverId && requestedDriverId && String(requestedDriverId) !== authDriverId) {
+      return res.status(403).json({ success: false, message: 'You can only update your own notifications', data: null });
+    }
+    const driverIdValue = authDriverId || requestedDriverId;
 
     if (!driverIdValue) {
       return res.status(400).json({
@@ -3106,7 +3139,12 @@ exports.markAllDriverNotificationsRead = async (req, res) => {
 exports.deleteDriverNotification = async (req, res) => {
   try {
     const { driverId, driver_id, notificationId, notification_id } = req.query;
-    const driverIdValue = driverId || driver_id;
+    const requestedDriverId = driverId || driver_id;
+    const authDriverId = req.authRole === 'driver' && req.authActorId ? String(req.authActorId) : null;
+    if (authDriverId && requestedDriverId && String(requestedDriverId) !== authDriverId) {
+      return res.status(403).json({ success: false, message: 'You can only delete your own notifications', data: null });
+    }
+    const driverIdValue = authDriverId || requestedDriverId;
     const notificationIdValue = notificationId || notification_id;
 
     if (!driverIdValue || !notificationIdValue) {

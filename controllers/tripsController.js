@@ -691,7 +691,7 @@ exports.createRequest = async (req, res) => {
       estimated_duration: String(estimate.duration_min),
       fare: String(estimate.fare),
       currency: estimate.currency,
-      payment_mode: 'CASH',
+      payment_mode: paymentMode,
       surge_multiplier: (estimate.surge_multiplier && estimate.surge_multiplier > 1) ? String(estimate.surge_multiplier) : '1',
       ...(await offerExtras(trip, driver))
     };
@@ -707,6 +707,9 @@ exports.createRequest = async (req, res) => {
         driverId,
         invalidToken: pushResult.invalidToken
       });
+      if (pricing.coupon && pricing.coupon.applied) {
+        try { await coupons.release({ tenantId: tenant.tenantId, couponId: pricing.coupon.couponDoc && pricing.coupon.couponDoc.couponId, userId, tripId }); } catch (_) {}
+      }
       // Clean up the trip since we couldn't notify the driver
       await TripDetails.deleteOne({ trip_id: tripId });
       return res.status(200).json({

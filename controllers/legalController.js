@@ -10,7 +10,7 @@
  * A business that has published nothing for a type gets "no document": the apps then show the text built into them.
  */
 const { LegalDocument, LegalAcceptance } = require('../models/legalModel');
-const { tenantById } = require('../lib/appTenant');
+const { tenantById, tenantForAccount } = require('../lib/appTenant');
 const legal = require('../lib/legal');
 
 const publishedOf = (tenantId) => LegalDocument.find({ tenantId, status: 'PUBLISHED' }).lean();
@@ -75,7 +75,8 @@ function actorOf(req) {
 exports.pending = async (req, res) => {
   try {
     const who = actorOf(req);
-    const tenant = req.appTenant;
+    const account = req.user || req.driver || null;
+    const tenant = (account ? await tenantForAccount(account) : null) || req.appTenant;
     if (!who || !tenant) return res.status(403).json({ success: false, message: 'Not allowed', data: null });
     const [docs, accepted] = await Promise.all([
       publishedOf(tenant.tenantId),
@@ -92,7 +93,8 @@ exports.pending = async (req, res) => {
 exports.accept = async (req, res) => {
   try {
     const who = actorOf(req);
-    const tenant = req.appTenant;
+    const account = req.user || req.driver || null;
+    const tenant = (account ? await tenantForAccount(account) : null) || req.appTenant;
     if (!who || !tenant) return res.status(403).json({ success: false, message: 'Not allowed', data: null });
     const type = String((req.body && req.body.type) || '').toUpperCase();
     const version = Number(req.body && req.body.version);
