@@ -147,6 +147,23 @@ function buildTripMessageByStatus(status) {
  * POST /api/v1/trips/create-request
  * Create trip in trip_details, notify driver, wait up to 60s for response, return final status.
  */
+const driverClaimChains = new Map();
+/** Serializes per-driver offer claim checks inside this process to eliminate booking-storm double-assignment races. */
+async function withDriverClaimLock(driverId, fn) {
+  const key = String(driverId || '');
+  const prev = driverClaimChains.get(key) || Promise.resolve();
+  let release;
+  const next = new Promise((resolve) => { release = resolve; });
+  driverClaimChains.set(key, prev.then(() => next));
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (driverClaimChains.get(key) === next) driverClaimChains.delete(key);
+  }
+}
+
 /**
  * The nearest driver who can be offered this ride right now (automatic dispatch), or null.
  * Candidates are the rider's business's online drivers, nearest first (lib/dispatch.js); the first one that is reachable,
@@ -623,6 +640,8 @@ exports.createRequest = async (req, res) => {
       // The "driver is busy" check above and the insert are not atomic either: riders asking at the same instant can all pass it
       // and the driver would hold several offers. A ride the driver already committed to always wins, otherwise the earliest
       // pending request does; the others are withdrawn before the driver is told about them.
+      // Per-driver in-process mutex + fresh requested_at on re-offer prevents a migrated loser from beating a trip that already
+      // passed its settle check on the target driver under heavy booking storms.
       const stamp = (t) => new Date(t.requested_at).getTime();
       const wins = (a, b) => (a.status !== 'REQUESTED') !== (b.status !== 'REQUESTED')
         ? a.status !== 'REQUESTED'
@@ -631,17 +650,27 @@ exports.createRequest = async (req, res) => {
         const rows = await TripDetails.find({ driver_id: id, status: { $in: ['REQUESTED', ...COMMITTED_STATUSES] } }).lean();
         return (rows || []).some((t) => t.trip_id !== trip.trip_id && !(t.status === 'REQUESTED' && new Date(t.timeout_at) <= now) && wins(t, trip));
       };
-      // The request time is the tiebreak and is stamped just before the insert, but two inserts can still land out of order. So a request
-      // that looks safe waits a moment and looks again before the driver is told: a lower-keyed request inserted meanwhile is then seen.
       const settleMs = Math.max(0, Number(process.env.DISPATCH_SETTLE_MS != null ? process.env.DISPATCH_SETTLE_MS : 120));
       let beaten = false;
       for (;;) {
-        beaten = await lostTo(driverId);
-        if (!beaten && settleMs) { await new Promise((r) => setTimeout(r, settleMs)); beaten = await lostTo(driverId); }
+        beaten = await withDriverClaimLock(driverId, async () => {
+          return lostTo(driverId);
+        });
+        if (!beaten && settleMs) {
+          await new Promise((r) => setTimeout(r, settleMs));
+          beaten = await withDriverClaimLock(driverId, () => lostTo(driverId));
+        }
         if (!beaten || !autoDispatch || tried.length > dispatchConfig().maxAttempts + 2) break;
         const was = driverId;
         if (!(await moveToNextDriver())) break;
-        await TripDetails.updateOne({ trip_id: trip.trip_id, status: 'REQUESTED', driver_id: was }, { $set: { driver_id: driverId, dispatch_attempted: [...tried], updated_at: new Date() } });
+        const migratedAt = new Date();
+        const movedRes = await TripDetails.updateOne(
+          { trip_id: trip.trip_id, status: 'REQUESTED', driver_id: was },
+          { $set: { driver_id: driverId, dispatch_attempted: [...tried], requested_at: migratedAt, updated_at: migratedAt } }
+        );
+        if (movedRes && movedRes.matchedCount !== 0) {
+          trip.requested_at = migratedAt;
+        }
         driverFcmToken = getDriverFcmInfo(driver).fcmToken;
       }
       if (beaten) {
@@ -1074,11 +1103,11 @@ exports.driverResponse = async (req, res) => {
         message: 'Missing required fields: (trip_id or ride_id or request_id), driver_id'
       });
     }
-    const allowed = ['ACCEPTED', 'REJECTED', 'REJECTED_WITH_REASON'];
+    const allowed = ['ACCEPTED', 'REJECTED', 'REJECTED_WITH_REASON', 'NO_RESPONSE'];
     if (!allowed.includes(response)) {
       return res.status(400).json({
         success: false,
-        message: 'response must be one of: ACCEPTED, REJECTED, REJECTED_WITH_REASON (accept/reject variants are supported)'
+        message: 'response must be one of: ACCEPTED, REJECTED, REJECTED_WITH_REASON, NO_RESPONSE (accept/reject variants are supported)'
       });
     }
 

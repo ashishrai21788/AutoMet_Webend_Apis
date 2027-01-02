@@ -472,6 +472,19 @@ exports.rejectRide = async (req, res) => {
       }
       const newStatus = rejectedReason ? 'REJECTED_WITH_REASON' : 'REJECTED';
       const now = new Date();
+      if (tripDetails.dispatch_mode === 'AUTO') {
+        const { reofferTrip } = require('./tripsController');
+        if (await reofferTrip(tripDetails, now)) {
+          return res.status(200).json({
+            success: true,
+            trip_id: tripId,
+            request_id: tripDetails.request_id,
+            status: newStatus,
+            rejected_by: rejectedBy,
+            message: 'Ride rejected'
+          });
+        }
+      }
       await TripDetails.updateOne(
         { trip_id: tripId, status: 'REQUESTED' },
         {
@@ -1317,8 +1330,11 @@ exports.updateTripStatus = async (req, res) => {
               amount: waitingCharge
             });
 
-            const baseTotal = filteredLines.reduce((sum, l) => sum + (Number(l.amount) || 0), 0);
-            const finalFare = Math.round(baseTotal * 100) / 100;
+            const baseTotal = Math.round(filteredLines.reduce((sum, l) => sum + (Number(l.amount) || 0), 0) * 100) / 100;
+            const feesTotal = Number(breakdown.feesTotal) || 0;
+            const taxesTotal = Number(breakdown.taxesTotal) || 0;
+            const discount = Number(breakdown.discount) || 0;
+            const finalFare = Math.max(0, Math.round((baseTotal + feesTotal + taxesTotal - discount) * 100) / 100);
 
             await TripDetails.updateOne(
               { trip_id: tripId },
@@ -1328,7 +1344,7 @@ exports.updateTripStatus = async (req, res) => {
                   total_paid: finalFare,
                   fare_basis: 'ACTUAL',
                   'fare_breakdown.lines': filteredLines,
-                  'fare_breakdown.fare': finalFare,
+                  'fare_breakdown.fare': baseTotal,
                   'fare_breakdown.total': finalFare,
                   waiting_minutes: waitingMin,
                   chargeable_waiting_minutes: chargeableMin,

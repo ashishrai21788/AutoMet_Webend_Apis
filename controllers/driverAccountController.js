@@ -77,7 +77,7 @@ async function deleteAccount(req, res) {
   try { await DriverDutySession.deleteMany({ driverId: id }); } catch (_) { /* no log */ }
   try {
     const mongoose = require('../lib/db/mongoose');
-    await mongoose.connection.db.collection('drivers_notification').deleteMany({ driverId: id });
+    await mongoose.connection.db.collection('driver_notification').deleteMany({ driverId: id });
   } catch (_) { /* no notifications kept */ }
 
   const now = new Date();
