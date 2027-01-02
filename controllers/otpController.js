@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { generateOtp } = require('../lib/testLogin');
+const { issueOtpCode, otpResponseExtras } = require('../lib/testLogin');
 const smsService = require('../services/smsService');
 const DriverOTP = require('../models/otpModel');
 const { createModel } = require('../models/dynamicModel');
@@ -54,7 +54,7 @@ exports.sendOTP = async (req, res) => {
     }
 
     // Generate 6-digit OTP
-    const otp = generateOtp(driver.phone);
+    const otp = issueOtpCode(driver.phone);
 
     // Set expiration time (5 minutes from now)
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -98,6 +98,7 @@ exports.sendOTP = async (req, res) => {
         driverId: driverId,
         email: driver.email,
         phone: driver.phone,
+        ...otpResponseExtras(driver.phone, otp),
         expiresAt: expiresAt,
         message: 'OTP sent to your registered email and phone number',
         action: otpRecord.isNew ? 'created' : 'updated'
@@ -168,7 +169,7 @@ exports.generateOTP = async (req, res) => {
     if (driver.accountStatus === 'SUSPENDED') {
       return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
     }
-    const otp = generateOtp(driver.phone);
+    const otp = issueOtpCode(driver.phone);
     
     // Set expiration time (5 minutes from now)
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -196,6 +197,7 @@ exports.generateOTP = async (req, res) => {
         driverId: driverId,
         email: email,
         phone: phone,
+        ...otpResponseExtras(driver.phone, otp),
         expiresAt: expiresAt,
         message: 'OTP sent to your registered email and phone number'
       }
@@ -512,7 +514,7 @@ exports.resendOTP = async (req, res) => {
     if (driver.accountStatus === 'SUSPENDED') {
       return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
     }
-    const otp = generateOtp(driver.phone);
+    const otp = issueOtpCode(driver.phone);
     
     // Set expiration time (5 minutes from now)
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -539,6 +541,7 @@ exports.resendOTP = async (req, res) => {
         driverId: driverId,
         email: driver.email,
         phone: driver.phone,
+        ...otpResponseExtras(driver.phone, otp),
         expiresAt: expiresAt,
         message: 'New OTP sent to your registered email and phone number'
       }

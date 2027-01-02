@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { generateOtp, testLoginConfig, testCodeFor, last10 } = require('../lib/testLogin');
+const { generateOtp, testLoginConfig, testCodeFor, last10, dummyOtpEnabled, issueOtpCode, otpResponseExtras } = require('../lib/testLogin');
 
 const env = { TEST_LOGIN_OTP: '246810', TEST_LOGIN_NUMBERS: '9876543210, +91 91234 56789' };
 
@@ -72,4 +72,20 @@ test('in production a fixed code still works when both variables are set on purp
 test('outside production (development, tests, the lab) the built-in accounts keep working', () => {
   assert.equal(generateOtp('9876500001', { NODE_ENV: 'development' }), '123456');
   assert.equal(generateOtp('9876500001', {}), '123456');
+});
+
+test('dummy OTP mode activates automatically when no SMS gateway is configured and turns off once MSG91 or Twilio is configured', () => {
+  const noSmsProd = { NODE_ENV: 'production' };
+  assert.equal(dummyOtpEnabled(noSmsProd), true);
+  assert.equal(issueOtpCode('9111222333', noSmsProd), '123456');
+  assert.deepEqual(otpResponseExtras('9111222333', '123456', noSmsProd), { otp: '123456', dummy: true });
+
+  const msg91Prod = { NODE_ENV: 'production', SMS_PROVIDER: 'msg91', MSG91_AUTH_KEY: 'k', MSG91_TEMPLATE_ID: 't' };
+  assert.equal(dummyOtpEnabled(msg91Prod), false);
+  assert.match(issueOtpCode('9111222333', msg91Prod), /^[0-9]{6}$/);
+  assert.deepEqual(otpResponseExtras('9111222333', '654321', msg91Prod), {});
+
+  const twilioProd = { NODE_ENV: 'production', SMS_PROVIDER: 'twilio', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'tok', TWILIO_FROM_NUMBER: '+15005550006' };
+  assert.equal(dummyOtpEnabled(twilioProd), false);
+  assert.deepEqual(otpResponseExtras('9111222333', '654321', twilioProd), {});
 });

@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { generateOtp, testCodeFor } = require('../lib/testLogin');
+const { issueOtpCode, otpResponseExtras } = require('../lib/testLogin');
 const smsService = require('../services/smsService');
 const { phoneVariants, canonicalPhone } = require('../lib/phoneVariants');
 const { effectiveTenantId } = require('../lib/appTenant');
@@ -146,7 +146,7 @@ exports.registerUser = async (req, res) => {
     await user.save();
 
     // Create OTP for phone verification
-    const otp = generateOtp(user.phone);
+    const otp = issueOtpCode(user.phone);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     const otpRecord = new UserOTP({
@@ -167,7 +167,7 @@ exports.registerUser = async (req, res) => {
       message: 'User registered successfully. OTP sent for verification.',
       data: {
         user: publicUser(user),
-        otp: { expiresAt, message: 'Verify using the OTP sent to your phone.' }
+        otp: { ...otpResponseExtras(user.phone, otp), expiresAt, message: 'Verify using the OTP sent to your phone.' }
       }
     });
   } catch (error) {
@@ -220,7 +220,7 @@ exports.loginUser = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
     }
 
-    const otp = generateOtp(user.phone);
+    const otp = issueOtpCode(user.phone);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     let otpRecord = await UserOTP.findOne({ userId: user.userId, phoneNumber, isUsed: false });
@@ -248,7 +248,7 @@ exports.loginUser = async (req, res) => {
       message: 'OTP sent to your registered phone number',
       data: {
         user: publicUser(user),
-        otp: { ...(testCodeFor(user.phone) ? { otp: testCodeFor(user.phone) } : {}), expiresAt, message: 'Verify OTP to complete login.' }
+        otp: { ...otpResponseExtras(user.phone, otp), expiresAt, message: 'Verify OTP to complete login.' }
       }
     });
   } catch (error) {
@@ -587,15 +587,23 @@ exports.resendUserOtp = async (req, res) => {
 
     const UserModel = createModel('users');
     const user = await UserModel.findOne({ userId });
-    if (!user) {
+    if (!user || user.deletedAt) {
       return res.status(404).json({
         success: false,
         message: 'User not found',
         data: { userId }
       });
     }
+    if (user.accountStatus === 'SUSPENDED') {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account is suspended. Please contact support.',
+        error: 'ACCOUNT_SUSPENDED',
+        data: null
+      });
+    }
 
-    const otp = generateOtp(user.phone);
+    const otp = issueOtpCode(user.phone);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     await UserOTP.deleteMany({ userId });
@@ -616,8 +624,8 @@ exports.resendUserOtp = async (req, res) => {
       success: true,
       message: 'OTP resent successfully',
       data: {
-        user: ensureAllUserFields(user),
-        otp: { expiresAt, message: 'New OTP sent to your registered phone number.' }
+        user: publicUser(user),
+        otp: { ...otpResponseExtras(user.phone, otp), expiresAt, message: 'New OTP sent to your registered phone number.' }
       }
     });
   } catch (error) {

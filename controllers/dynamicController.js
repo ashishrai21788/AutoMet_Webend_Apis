@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { generateOtp, testCodeFor } = require('../lib/testLogin');
+const { issueOtpCode, otpResponseExtras } = require('../lib/testLogin');
 const { phoneVariants, canonicalPhone } = require('../lib/phoneVariants');
 const { effectiveTenantId } = require('../lib/appTenant');
 const { createModel } = require('../models/dynamicModel');
@@ -488,7 +488,7 @@ const createDriver = async (req, res, DriverModel) => {
     
     // Generate OTP for phone verification
     const DriverOTP = require('../models/otpModel');
-    const otp = generateOtp(driver.phone);
+    const otp = issueOtpCode(driver.phone);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
     const createdAt = new Date();
 
@@ -531,6 +531,7 @@ const createDriver = async (req, res, DriverModel) => {
       data: {
         driver: publicDriver(driverWithAllFields),
         otp: {
+          ...otpResponseExtras(driver.phone, otp),
           expiresAt: expiresAt,
           message: 'Please verify your account using the OTP sent to your email and phone'
         }
@@ -608,7 +609,7 @@ exports.loginDriver = async (req, res) => {
     }
 
     // Generate 6-digit OTP
-    const otp = generateOtp(driver.phone);
+    const otp = issueOtpCode(driver.phone);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
     const createdAt = new Date();
 
@@ -671,8 +672,7 @@ exports.loginDriver = async (req, res) => {
       data: {
         driver: publicDriver(driverWithAllFields),
         otp: {
-          // only present for allow-listed test numbers (lib/testLogin.js); the app fills it in by itself
-          ...(testCodeFor(driver.phone) ? { otp: testCodeFor(driver.phone) } : {}),
+          ...otpResponseExtras(driver.phone, otp),
           expiresAt: expiresAt,
           message: 'OTP sent to your registered phone number. Please verify to complete login.'
         }
