@@ -117,6 +117,8 @@ const pricing = [requireAdmin('pricing.manage'), withBusiness];
 router.get('/business', ...read, biz.getBusiness);
 router.get('/business/overview', ...read, biz.overview);
 router.put('/business/settings', ...manage, biz.updateSettings);
+router.get('/business/sms-settings', ...read, biz.getSmsSettings);
+router.put('/business/sms-settings', ...manage, biz.updateSmsSettings);
 router.get('/business/app-versions', ...read, appVersionsAdmin.get);
 router.put('/business/app-versions', ...manage, appVersionsAdmin.update);
 router.get('/business/config-history', ...read, configHistory.list);

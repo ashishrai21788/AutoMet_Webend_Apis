@@ -30,6 +30,10 @@ const tenantSchema = new mongoose.Schema({
   },
   /** How this business takes payment: { enabledMethods: ['CASH','UPI'], provider, merchantId, commissionRecovery, fundsFlow }. Read through lib/payments/config.js, which supplies the safe defaults (cash only). */
   payments: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
+  /** Encrypted per-business payment gateway credentials (e.g. Stripe keys/webhook secret). Never returned in plaintext via API. */
+  paymentCredentials: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
+  /** Per-business SMS gateway configuration (MSG91 / Twilio credentials encrypted via lib/secretBox.js). */
+  sms: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
   /** Weather-based pricing: { enabled, multipliers: { HEAVY_RAIN: 1.3, ... }, maxMultiplier }. Off by default; read through lib/weather.js. */
   weatherPricing: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
   /** Surge pricing switch for the whole business: paused stops every surge at once (which rules may surge is set on each fare rule). See lib/surge.js. */

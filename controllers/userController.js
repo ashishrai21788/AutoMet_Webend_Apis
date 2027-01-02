@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { issueOtpCode, otpResponseExtras } = require('../lib/testLogin');
 const smsService = require('../services/smsService');
 const { phoneVariants, canonicalPhone } = require('../lib/phoneVariants');
-const { effectiveTenantId } = require('../lib/appTenant');
+const { effectiveTenantId, tenantForAccount } = require('../lib/appTenant');
 const { createModel } = require('../models/dynamicModel');
 const { sendFCMNotification } = require('../config/firestore');
 const UserOTP = require('../models/userOtpModel');
@@ -146,7 +146,8 @@ exports.registerUser = async (req, res) => {
     await user.save();
 
     // Create OTP for phone verification
-    const otp = issueOtpCode(user.phone);
+    const tenant = req.appTenant || null;
+    const otp = issueOtpCode(user.phone, process.env, tenant);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     const otpRecord = new UserOTP({
@@ -158,7 +159,7 @@ exports.registerUser = async (req, res) => {
       expiresAt
     });
     await otpRecord.save();
-    smsService.sendOtp(user.phone, otp, 'user-register').catch((err) => console.error('[smsService] Error:', err.message));
+    smsService.sendOtp(user.phone, otp, 'user-register', tenant).catch((err) => console.error('[smsService] Error:', err.message));
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
@@ -167,7 +168,7 @@ exports.registerUser = async (req, res) => {
       message: 'User registered successfully. OTP sent for verification.',
       data: {
         user: publicUser(user),
-        otp: { ...otpResponseExtras(user.phone, otp), expiresAt, message: 'Verify using the OTP sent to your phone.' }
+        otp: { ...otpResponseExtras(user.phone, otp, process.env, tenant), expiresAt, message: 'Verify using the OTP sent to your phone.' }
       }
     });
   } catch (error) {
@@ -220,7 +221,8 @@ exports.loginUser = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
     }
 
-    const otp = issueOtpCode(user.phone);
+    const tenant = (await tenantForAccount(user).catch(() => null)) || req.appTenant || null;
+    const otp = issueOtpCode(user.phone, process.env, tenant);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     let otpRecord = await UserOTP.findOne({ userId: user.userId, phoneNumber, isUsed: false });
@@ -239,7 +241,7 @@ exports.loginUser = async (req, res) => {
       });
       await otpRecord.save();
     }
-    smsService.sendOtp(user.phone, otp, 'user-login').catch((err) => console.error('[smsService] Error:', err.message));
+    smsService.sendOtp(user.phone, otp, 'user-login', tenant).catch((err) => console.error('[smsService] Error:', err.message));
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
@@ -248,7 +250,7 @@ exports.loginUser = async (req, res) => {
       message: 'OTP sent to your registered phone number',
       data: {
         user: publicUser(user),
-        otp: { ...otpResponseExtras(user.phone, otp), expiresAt, message: 'Verify OTP to complete login.' }
+        otp: { ...otpResponseExtras(user.phone, otp, process.env, tenant), expiresAt, message: 'Verify OTP to complete login.' }
       }
     });
   } catch (error) {
@@ -603,7 +605,8 @@ exports.resendUserOtp = async (req, res) => {
       });
     }
 
-    const otp = issueOtpCode(user.phone);
+    const tenant = (await tenantForAccount(user).catch(() => null)) || req.appTenant || null;
+    const otp = issueOtpCode(user.phone, process.env, tenant);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     await UserOTP.deleteMany({ userId });
@@ -616,7 +619,7 @@ exports.resendUserOtp = async (req, res) => {
       expiresAt
     });
     await otpRecord.save();
-    smsService.sendOtp(user.phone, otp, 'user-resend').catch((err) => console.error('[smsService] Error:', err.message));
+    smsService.sendOtp(user.phone, otp, 'user-resend', tenant).catch((err) => console.error('[smsService] Error:', err.message));
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
@@ -625,7 +628,7 @@ exports.resendUserOtp = async (req, res) => {
       message: 'OTP resent successfully',
       data: {
         user: publicUser(user),
-        otp: { ...otpResponseExtras(user.phone, otp), expiresAt, message: 'New OTP sent to your registered phone number.' }
+        otp: { ...otpResponseExtras(user.phone, otp, process.env, tenant), expiresAt, message: 'New OTP sent to your registered phone number.' }
       }
     });
   } catch (error) {

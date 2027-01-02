@@ -18,6 +18,7 @@
  */
 const https = require('https');
 const { testLoginConfig, last10 } = require('../lib/testLogin');
+const { resolveSmsConfig } = require('../lib/smsConfig');
 
 function isTestNumber(phone) {
   const cfg = testLoginConfig();
@@ -136,7 +137,7 @@ async function sendViaTwilio({ phone, otp, accountSid, authToken, fromNumber }) 
  * - If SMS_PROVIDER is configured, sends via provider.
  * - Otherwise logs OTP in development and skips delivery.
  */
-async function sendOtp(phone, otp, context = 'login') {
+async function sendOtp(phone, otp, context = 'login', tenant = null, env = process.env) {
   if (!phone || !otp) {
     return { success: false, error: 'Phone and OTP are required' };
   }
@@ -149,32 +150,19 @@ async function sendOtp(phone, otp, context = 'login') {
     return { success: true, provider: 'test-login', testAccount: true };
   }
 
-  const provider = (process.env.SMS_PROVIDER || '').trim().toLowerCase();
+  const cfg = resolveSmsConfig(tenant, env);
 
-  if (provider === 'msg91') {
-    const authKey = process.env.MSG91_AUTH_KEY;
-    const templateId = process.env.MSG91_TEMPLATE_ID;
-    if (!authKey || !templateId) {
-      console.warn('[smsService] MSG91 selected but MSG91_AUTH_KEY or MSG91_TEMPLATE_ID is missing');
-      return { success: false, error: 'MSG91 credentials missing' };
-    }
+  if (cfg.provider === 'msg91' && cfg.configured) {
     try {
-      return await sendViaMsg91({ phone, otp, authKey, templateId });
+      return await sendViaMsg91({ phone, otp, authKey: cfg.msg91.authKey, templateId: cfg.msg91.templateId });
     } catch (err) {
       return { success: false, error: err.message };
     }
   }
 
-  if (provider === 'twilio') {
-    const accountSid = process.env.TWILIO_ACCOUNT_SID;
-    const authToken = process.env.TWILIO_AUTH_TOKEN;
-    const fromNumber = process.env.TWILIO_FROM_NUMBER;
-    if (!accountSid || !authToken || !fromNumber) {
-      console.warn('[smsService] Twilio selected but credentials or TWILIO_FROM_NUMBER missing');
-      return { success: false, error: 'Twilio credentials missing' };
-    }
+  if (cfg.provider === 'twilio' && cfg.configured) {
     try {
-      return await sendViaTwilio({ phone, otp, accountSid, authToken, fromNumber });
+      return await sendViaTwilio({ phone, otp, accountSid: cfg.twilio.accountSid, authToken: cfg.twilio.authToken, fromNumber: cfg.twilio.fromNumber });
     } catch (err) {
       return { success: false, error: err.message };
     }
@@ -187,15 +175,8 @@ async function sendOtp(phone, otp, context = 'login') {
   return { success: true, provider: 'mock', delivered: false };
 }
 
-function isProviderConfigured() {
-  const provider = (process.env.SMS_PROVIDER || '').trim().toLowerCase();
-  if (provider === 'msg91') {
-    return Boolean(process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID);
-  }
-  if (provider === 'twilio') {
-    return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER);
-  }
-  return false;
+function isProviderConfigured(tenant = null, env = process.env) {
+  return resolveSmsConfig(tenant, env).configured;
 }
 
 module.exports = {

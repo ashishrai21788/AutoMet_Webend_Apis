@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const { issueOtpCode, otpResponseExtras } = require('../lib/testLogin');
+const smsService = require('../services/smsService');
 const { phoneVariants, canonicalPhone } = require('../lib/phoneVariants');
-const { effectiveTenantId } = require('../lib/appTenant');
+const { effectiveTenantId, tenantForAccount } = require('../lib/appTenant');
 const { createModel } = require('../models/dynamicModel');
 const { sendFCMNotification } = require('../config/firestore');
 const bcrypt = require('bcryptjs');
@@ -488,7 +489,8 @@ const createDriver = async (req, res, DriverModel) => {
     
     // Generate OTP for phone verification
     const DriverOTP = require('../models/otpModel');
-    const otp = issueOtpCode(driver.phone);
+    const regTenant = req.appTenant || null;
+    const otp = issueOtpCode(driver.phone, process.env, regTenant);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
     const createdAt = new Date();
 
@@ -504,6 +506,7 @@ const createDriver = async (req, res, DriverModel) => {
     });
 
     await otpRecord.save();
+    smsService.sendOtp(driver.phone, otp, 'driver-register', regTenant).catch((err) => console.error('[smsService] Error:', err.message));
     
     // Get the complete driver data from database to ensure all fields are included
     // (if the re-read finds nothing, the driver just created is used: the sign-up itself succeeded and must not become a 500)
@@ -531,7 +534,7 @@ const createDriver = async (req, res, DriverModel) => {
       data: {
         driver: publicDriver(driverWithAllFields),
         otp: {
-          ...otpResponseExtras(driver.phone, otp),
+          ...otpResponseExtras(driver.phone, otp, process.env, regTenant),
           expiresAt: expiresAt,
           message: 'Please verify your account using the OTP sent to your email and phone'
         }
@@ -609,7 +612,8 @@ exports.loginDriver = async (req, res) => {
     }
 
     // Generate 6-digit OTP
-    const otp = issueOtpCode(driver.phone);
+    const loginTenant = (await tenantForAccount(driver).catch(() => null)) || req.appTenant || null;
+    const otp = issueOtpCode(driver.phone, process.env, loginTenant);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
     const createdAt = new Date();
 
@@ -665,14 +669,14 @@ exports.loginDriver = async (req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
 
     // In production, send OTP via SMS here
-    // For now, return OTP in response for testing
+    smsService.sendOtp(driver.phone, otp, 'driver-login', loginTenant).catch((err) => console.error('[smsService] Error:', err.message));
     res.status(200).json({
       success: true,
       message: 'OTP sent to your registered phone number',
       data: {
         driver: publicDriver(driverWithAllFields),
         otp: {
-          ...otpResponseExtras(driver.phone, otp),
+          ...otpResponseExtras(driver.phone, otp, process.env, loginTenant),
           expiresAt: expiresAt,
           message: 'OTP sent to your registered phone number. Please verify to complete login.'
         }

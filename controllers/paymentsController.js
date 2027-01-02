@@ -89,7 +89,7 @@ exports.methods = guard(async (req, res) => {
     mock: hasOnline && cfg.provider === 'MOCK' && mockEnabled()
   };
   if (hasOnline && cfg.provider === 'STRIPE' && cfg.enabledMethods.includes('CARD')) {
-    const pubKey = stripePublishableKey();
+    const pubKey = stripePublishableKey(process.env, tenant);
     if (pubKey) payload.stripe_publishable_key = pubKey;
   }
   return ok(res, payload);
@@ -115,7 +115,8 @@ exports.forTrip = guard(async (req, res) => {
   let checkout = null;
   if (req.authRole === 'user' && live && live.provider === 'STRIPE' && live.providerOrderId && live.status === 'PENDING') {
     try {
-      const seen = await require('../lib/payments/adapters').getAdapter('STRIPE').fetchPayment(live.providerOrderId);
+      const tenant = await svc.loadTenant(tenantId);
+      const seen = await require('../lib/payments/adapters').getAdapter('STRIPE', process.env, { tenant }).fetchPayment(live.providerOrderId);
       checkout = seen && seen.checkout ? seen.checkout : null;
     } catch (_) { /* ignore transient provider fetch */ }
   }
@@ -207,7 +208,12 @@ exports.mockSimulate = guard(async (req, res) => {
 exports.webhook = async (req, res) => {
   try {
     const raw = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
-    const r = await svc.handleWebhook({ provider: String(req.params.provider || '').toUpperCase(), rawBody: raw, headers: req.headers });
+    const r = await svc.handleWebhook({
+      provider: String(req.params.provider || '').toUpperCase(),
+      tenantId: req.params.tenantId ? String(req.params.tenantId).trim() : null,
+      rawBody: raw,
+      headers: req.headers
+    });
     return res.status(r.httpStatus).json({ received: r.httpStatus === 200, outcome: r.outcome });
   } catch (e) {
     console.error('[payments webhook]', e && e.message);
@@ -233,23 +239,45 @@ const adminView = (p) => ({
 });
 
 exports.adminSettingsGet = guard(async (req, res) => {
-  const { usableProviders, tenantPayments: read } = require('../lib/payments/config');
+  const { usableProviders, tenantPayments: read, publicStripeSummary } = require('../lib/payments/config');
   const t = await svc.loadTenant(req.business.tenantId);
   const cfg = read(t);
-  return ok(res, { enabledMethods: cfg.enabledMethods, provider: cfg.provider, merchantId: cfg.merchantId, commissionRecovery: cfg.commissionRecovery, paymentWindowMinutes: cfg.paymentWindowMinutes, availableProviders: usableProviders(), fundsFlow: cfg.fundsFlow });
+  return ok(res, {
+    enabledMethods: cfg.enabledMethods,
+    provider: cfg.provider,
+    merchantId: cfg.merchantId,
+    commissionRecovery: cfg.commissionRecovery,
+    paymentWindowMinutes: cfg.paymentWindowMinutes,
+    availableProviders: usableProviders(process.env, t),
+    stripe: publicStripeSummary(t, process.env),
+    webhookPath: `/api/v1/payments/webhook/stripe/${req.business.tenantId}`,
+    fundsFlow: cfg.fundsFlow
+  });
 });
 
 exports.adminSettingsUpdate = guard(async (req, res) => {
-  const { validateSettings } = require('../lib/payments/config');
+  const { validateSettings, usableProviders, publicStripeSummary } = require('../lib/payments/config');
   const { Tenant } = require('../models/adminModels');
   const { clearAppTenantCache } = require('../lib/appTenant');
-  const { value, errors } = validateSettings(req.body);
+  const existing = await svc.loadTenant(req.business.tenantId);
+  const { value, credentialsUpdate, errors } = validateSettings(req.body, process.env, existing);
   if (Object.keys(errors).length) return res.status(400).json({ success: false, message: 'Please fix the highlighted fields', errors, data: null });
-  await req.data.update(Tenant, {}, { payments: value });
+  const updatePatch = credentialsUpdate ? { payments: value, paymentCredentials: credentialsUpdate } : { payments: value };
+  const updated = await req.data.update(Tenant, {}, updatePatch);
   clearAppTenantCache();
   await require('./configHistoryController').track(req, 'business.payment_settings_updated', { payments: value });
-  await audit(req, 'payments.settings_updated', 'business', req.business.tenantId, { enabledMethods: value.enabledMethods, provider: value.provider, commissionRecovery: value.commissionRecovery });
-  return ok(res, { ...value, availableProviders: require('../lib/payments/config').usableProviders() });
+  await audit(req, 'payments.settings_updated', 'business', req.business.tenantId, {
+    enabledMethods: value.enabledMethods,
+    provider: value.provider,
+    commissionRecovery: value.commissionRecovery,
+    stripeKeysUpdated: Boolean(credentialsUpdate)
+  });
+  return ok(res, {
+    ...value,
+    availableProviders: usableProviders(process.env, updated),
+    stripe: publicStripeSummary(updated, process.env),
+    webhookPath: `/api/v1/payments/webhook/stripe/${req.business.tenantId}`
+  });
 });
 
 exports.adminList = guard(async (req, res) => {

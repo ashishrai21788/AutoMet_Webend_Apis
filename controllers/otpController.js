@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { issueOtpCode, otpResponseExtras } = require('../lib/testLogin');
 const smsService = require('../services/smsService');
+const { tenantForAccount } = require('../lib/appTenant');
 const DriverOTP = require('../models/otpModel');
 const { createModel } = require('../models/dynamicModel');
 const jwt = require('jsonwebtoken');
@@ -54,7 +55,8 @@ exports.sendOTP = async (req, res) => {
     }
 
     // Generate 6-digit OTP
-    const otp = issueOtpCode(driver.phone);
+    const tenant = (await tenantForAccount(driver).catch(() => null)) || req.appTenant || null;
+    const otp = issueOtpCode(driver.phone, process.env, tenant);
 
     // Set expiration time (5 minutes from now)
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -87,7 +89,7 @@ exports.sendOTP = async (req, res) => {
       await otpRecord.save();
     }
 
-    smsService.sendOtp(driver.phone, otp, 'driver-verification').catch((err) => console.error('[smsService] Error:', err.message));
+    smsService.sendOtp(driver.phone, otp, 'driver-verification', tenant).catch((err) => console.error('[smsService] Error:', err.message));
 
     // In a real application, you would send this OTP via SMS/Email
     // For now, we'll return it in the response for testing
@@ -98,7 +100,7 @@ exports.sendOTP = async (req, res) => {
         driverId: driverId,
         email: driver.email,
         phone: driver.phone,
-        ...otpResponseExtras(driver.phone, otp),
+        ...otpResponseExtras(driver.phone, otp, process.env, tenant),
         expiresAt: expiresAt,
         message: 'OTP sent to your registered email and phone number',
         action: otpRecord.isNew ? 'created' : 'updated'
@@ -169,7 +171,8 @@ exports.generateOTP = async (req, res) => {
     if (driver.accountStatus === 'SUSPENDED') {
       return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
     }
-    const otp = issueOtpCode(driver.phone);
+    const tenant = (await tenantForAccount(driver).catch(() => null)) || req.appTenant || null;
+    const otp = issueOtpCode(driver.phone, process.env, tenant);
     
     // Set expiration time (5 minutes from now)
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -187,6 +190,7 @@ exports.generateOTP = async (req, res) => {
     });
 
     await otpRecord.save();
+    smsService.sendOtp(driver.phone, otp, 'driver-generate', tenant).catch((err) => console.error('[smsService] Error:', err.message));
 
     // In a real application, you would send this OTP via SMS/Email
     // For now, we'll return it in the response for testing
@@ -197,7 +201,7 @@ exports.generateOTP = async (req, res) => {
         driverId: driverId,
         email: email,
         phone: phone,
-        ...otpResponseExtras(driver.phone, otp),
+        ...otpResponseExtras(driver.phone, otp, process.env, tenant),
         expiresAt: expiresAt,
         message: 'OTP sent to your registered email and phone number'
       }
@@ -514,7 +518,8 @@ exports.resendOTP = async (req, res) => {
     if (driver.accountStatus === 'SUSPENDED') {
       return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact support.', error: 'ACCOUNT_SUSPENDED', data: null });
     }
-    const otp = issueOtpCode(driver.phone);
+    const tenant = (await tenantForAccount(driver).catch(() => null)) || req.appTenant || null;
+    const otp = issueOtpCode(driver.phone, process.env, tenant);
     
     // Set expiration time (5 minutes from now)
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -532,6 +537,7 @@ exports.resendOTP = async (req, res) => {
     });
 
     await otpRecord.save();
+    smsService.sendOtp(driver.phone, otp, 'driver-resend', tenant).catch((err) => console.error('[smsService] Error:', err.message));
 
     // In a real application, you would send this OTP via SMS/Email
     res.status(200).json({
@@ -541,7 +547,7 @@ exports.resendOTP = async (req, res) => {
         driverId: driverId,
         email: driver.email,
         phone: driver.phone,
-        ...otpResponseExtras(driver.phone, otp),
+        ...otpResponseExtras(driver.phone, otp, process.env, tenant),
         expiresAt: expiresAt,
         message: 'New OTP sent to your registered email and phone number'
       }

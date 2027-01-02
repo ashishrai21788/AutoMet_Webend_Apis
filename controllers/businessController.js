@@ -69,6 +69,22 @@ exports.overview = handle(async (req, res) => {
 
 exports.getBusiness = handle(async (req, res) => ok(res, shapes.publicTenant(req.business)));
 
+exports.getSmsSettings = handle(async (req, res) => {
+  const { publicSmsSettings } = require('../lib/smsConfig');
+  return ok(res, publicSmsSettings(req.business, process.env));
+});
+
+exports.updateSmsSettings = handle(async (req, res) => {
+  const { validateSmsSettings, publicSmsSettings } = require('../lib/smsConfig');
+  const { clearAppTenantCache } = require('../lib/appTenant');
+  const { value, errors } = validateSmsSettings(req.body, req.business);
+  if (Object.keys(errors).length) return invalid(res, errors);
+  const updated = await req.data.update(Tenant, {}, { sms: value });
+  clearAppTenantCache();
+  await audit(req, 'business.sms_settings_updated', 'business', req.business.tenantId, { provider: value.provider || 'NONE' });
+  return ok(res, publicSmsSettings(updated, process.env));
+});
+
 exports.updateSettings = handle(async (req, res) => {
   const { value, errors } = v.validateBusinessSettings(req.body);
   if (Object.keys(errors).length) return invalid(res, errors);
